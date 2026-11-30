@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07111d">
+  <title>QuakeCiv Global — live global seismic intelligence</title>
+  <meta name="description" content="An interactive globe of worldwide earthquakes, plate boundaries and USGS impact products, built on free public feeds.">
+  <link rel="stylesheet" href="global.css?v=27">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="../" aria-label="Return to the United States map">
+      <span class="brand-mark">Q</span>
+      <span><b>QuakeCiv</b><small>Planetary seismic command</small></span>
+    </a>
+    <nav aria-label="Map mode"><a href="../">United States</a><a class="active" href="./" aria-current="page">Global</a></nav>
+    <div class="feed-state" id="feed-state" role="status"><span class="state-dot"></span><span id="freshness">Acquiring USGS feed…</span></div>
+    <a class="ts-pill" id="ts-pill" hidden href="https://www.tsunami.gov/" target="_blank" rel="noopener" title="Active NWS tsunami alerts"><i></i><span></span></a>
+<div class="push-state" id="push-state" title="EMSC real-time push feed"><span class="push-dot"></span><span id="push-text">Push connecting</span></div>
+    <button class="update-btn wg-btn" id="wg-toggle" aria-pressed="false" title="Drop a hypothetical earthquake anywhere">&#9876; Wargame</button>
+    <div class="update-ctl">
+      <span class="countdown" id="countdown" title="Time until the next USGS check">Next check —:—</span>
+      <button class="update-btn" id="update-now" title="Full USGS sync now">⟳ Update now</button>
+    </div>
+    <button class="icon-btn" id="reset-view" title="Reset globe view (Esc)" aria-label="Reset globe view">⌖</button>
+  </header>
+
+  <main>
+    <section class="world-stage" id="world-stage" aria-label="Interactive global earthquake globe">
+      <canvas id="globe" aria-hidden="true"></canvas>
+      <svg id="globe-svg" class="globe-svg" aria-hidden="true"></svg>
+      <canvas id="shake" aria-hidden="true"></canvas>
+      <canvas id="quakes" aria-hidden="true"></canvas>
+      <div id="labels" class="labels" aria-hidden="true"></div>
+      <div id="hover" class="hover-tip" hidden></div>
+      <div id="live-toasts" class="live-toasts stage-ui" aria-live="polite"></div>
+      <div class="loading" id="loading"><span class="loading-orbit"></span><b>Establishing planetary link</b><small>USGS GeoJSON feeds</small></div>
+      <div class="globe-caption">
+        <span class="eyebrow">Live orbital view</span>
+        <h1>Earthquakes of consequence</h1>
+        <p>Drag to orbit · Wheel to zoom · Click a quake or hazard</p>
+      </div>
+
+      <div class="wg-console stage-ui" id="wg-console" hidden>
+        <div class="wg-head"><span class="wg-tag">Wargame</span><b>Scenario console</b><button class="wh-x" id="wg-close" aria-label="Exit wargame mode" title="Exit wargame mode">×</button></div>
+        <p class="wg-hint">Click anywhere on the globe to drop a hypothetical quake, or pick a famous scenario.</p>
+        <label class="wg-slider"><span>Magnitude <b id="wg-m-v">M7.5</b></span><input type="range" id="wg-m" min="5" max="9.5" step="0.1" value="7.5"></label>
+        <label class="wg-slider"><span>Depth <b id="wg-d-v">15 km</b></span><input type="range" id="wg-d" min="5" max="300" step="1" value="15"></label>
+        <div class="wg-energy" id="wg-energy"></div>
+        <div class="wg-presets" id="wg-presets"></div>
+      </div>
+
+      <div class="layer-panel stage-ui" id="layer-panel">        <button class="layer-head" id="layer-toggle" aria-expanded="true"><span class="eyebrow">Layers &amp; legend</span><span aria-hidden="true">▾</span></button>
+        <div class="layer-body">
+          <label><input type="checkbox" id="layer-plates" checked> Plate boundaries</label>
+          <div class="swatches">
+            <span><i style="--c:#e2574c"></i>Subduction</span><span><i style="--c:#e0914f"></i>Collision</span>
+            <span><i style="--c:#5fb0d8"></i>Spreading ridge</span><span><i style="--c:#a48ad8"></i>Rift</span>
+            <span><i style="--c:#d9cf8a"></i>Transform</span>
+          </div>
+          <label><input type="checkbox" id="layer-shake" checked> Shaking intensity (MMI)</label>
+          <div class="mmi-legend" aria-label="Modified Mercalli intensity scale"><div class="mmi-ramp"></div><div class="mmi-ticks"><span>III</span><span>IV</span><span>V</span><span>VI</span><span>VII</span><span>VIII</span><span>IX</span><span>X</span></div><small>USGS ShakeMap · dashed = model estimate</small></div>
+          <label><input type="checkbox" id="layer-aft" checked> <i class="aft-swatch"></i> Aftershock zone &amp; forecast</label>
+<label><input type="checkbox" id="layer-ts" checked> <i class="ts-swatch"></i> Tsunami travel times</label>
+<div class="ts-legend"><div class="ts-ramp"></div><div class="ts-ticks"><span>0h</span><span>1h</span><span>3h</span><span>6h</span><span>12h</span><span>24h</span></div><small>Model wave arrival · M6.5+ ocean quakes</small></div>
+<label><input type="checkbox" id="layer-hz" checked> GDACS hazards (UN/EC)</label>
+<div class="swatches hz-legend" id="hz-legend"></div>
+<label><input type="checkbox" id="layer-ll" checked> U.S. lifelines in the shaking</label>
+<div class="swatches ll-legend" id="ll-legend"></div>
+          <label><input type="checkbox" id="layer-countries" checked> Country names</label>
+          <label><input type="checkbox" id="layer-cities" checked> Cities</label>
+          <div class="swatches dots">
+            <span><i style="--c:#d39c58"></i>&lt;M4</span><span><i style="--c:#e0704c"></i>M4+</span>
+            <span><i style="--c:#c94543"></i>M5+</span><span><i style="--c:#b51e3b"></i>M6+</span>
+          </div>
+          <div class="swatches dots"><span><i class="prelim-swatch"></i>Preliminary (EMSC, awaiting USGS)</span></div>
+          <label><input type="checkbox" id="layer-sound"> Chime for new M5+</label>
+          <small>Dot size = magnitude · brightness = depth · pulse = last 3 h</small>
+        </div>
+      </div>
+
+      <div class="wave-hud stage-ui" id="wave-hud" hidden>
+        <div class="wh-top"><span class="wh-tag" id="wh-tag">REPLAY</span><b id="wh-title"></b><button class="wh-x" id="wh-close" aria-label="Stop waves" title="Stop waves">×</button></div>
+        <div class="wh-row">
+          <button class="wh-play" id="wh-play" aria-label="Play or pause">▶</button>
+          <span class="wh-clock" id="wh-clock">T+0s</span>
+          <input type="range" id="wh-seek" min="0" max="1000" value="0" aria-label="Wave replay position">
+          <span class="wh-speeds" id="wh-speeds"></span>
+          <button class="wh-follow" id="wh-follow" title="Camera follows the waves">⌖ Follow</button>
+        </div>
+        <div class="wh-legend"><span class="p">P · first jolt</span><span class="s">S · strong shaking</span><span class="r">Surface · rolling</span><span class="b">Blind zone</span><span class="st">▲ seismometer</span><span class="ct">◆ city</span></div>
+        <div class="wh-status" id="wh-status"></div>
+      </div>
+
+      <div class="timebar stage-ui">
+        <label class="sr-only" for="feed-select">Feed window</label>
+        <select id="feed-select"></select>
+        <button id="play" class="play-btn" aria-label="Play timeline" title="Replay this window">▶</button>
+        <input type="range" id="time-slider" min="0" max="1000" value="1000" aria-label="Timeline position">
+        <span class="time-label" id="time-label">Live</span>
+        <span class="coordinates" id="coordinates">0.0° N · 0.0° E</span>
+      </div>
+    </section>
+
+    <aside class="intel-panel" aria-label="Global earthquake intelligence">
+      <div class="intel-head">
+        <span class="eyebrow" id="feed-eyebrow">USGS // Global feed</span>
+        <h2>Seismic intelligence</h2>
+        <div class="summary">
+          <div><b id="event-count">—</b><span>Events shown</span></div>
+          <div><b id="strongest">—</b><span>Strongest</span></div>
+          <div><b id="deepest">—</b><span>Deepest (km)</span></div>
+        </div>
+      </div>
+      <div class="panel-tools">
+        <button id="filter-all" class="active">All</button>
+        <button id="filter-4">M4+</button>
+        <button id="filter-5">M5+</button>
+        <label><span class="sr-only">Search places</span><input id="event-search" type="search" placeholder="Filter region"></label>
+      </div>
+      <div id="detail" class="detail" hidden></div>
+      <div class="panel-tabs" role="tablist">
+        <button role="tab" id="tab-events" class="active" aria-selected="true">Events</button>
+        <button role="tab" id="tab-stats" aria-selected="false">Stats</button>
+<button role="tab" id="tab-hazards" aria-selected="false">Hazards <b id="hz-count" class="hz-count"></b></button>
+      </div>
+      <div id="event-list" class="event-list" aria-live="polite"></div>
+      <div id="stats-view" class="stats-view" hidden></div>
+<div id="hazard-view" class="event-list hazard-view" hidden></div>
+      <footer class="intel-foot">
+        <span>USGS · EMSC · GDACS · IOC · NOAA NCEI · Natural Earth · PB2002 (Bird 2003)</span>
+        <span id="refresh-note">Live push · 1 min check · 15 min sync</span>
+        <span class="credit">Built by HowardAI · inspired by Andrej Karpathy's <a href="https://karpathy.ai/usaciv/" target="_blank" rel="noopener">USACiv</a> experiment (MIT)</span>
+      </footer>
+    </aside>
+  </main>
+  <div class="error-banner" id="error-banner" role="alert" hidden><b>Live data unavailable.</b> Last known results remain visible; retrying automatically.</div>
+  <noscript><p class="noscript">JavaScript is required for the live globe and USGS feed.</p></noscript>
+  <script type="module" src="global.js?v=27"></script>
+</body>
+</html>
