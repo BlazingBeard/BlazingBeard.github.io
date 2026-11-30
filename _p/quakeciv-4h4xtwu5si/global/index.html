@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#07111d">
   <title>QuakeCiv Global — live global seismic intelligence</title>
   <meta name="description" content="An interactive globe of worldwide earthquakes, plate boundaries and USGS impact products, built on free public feeds.">
-  <link rel="stylesheet" href="global.css?v=27">
+  <link rel="stylesheet" href="global.css?v=28">
 </head>
 <body>
   <header class="topbar">
@@ -16,6 +16,7 @@
       <span><b>QuakeCiv</b><small>Planetary seismic command</small></span>
     </a>
     <nav aria-label="Map mode"><a href="../">United States</a><a class="active" href="./" aria-current="page">Global</a></nav>
+    <div class="scope-toggle" id="scope-toggle" role="group" aria-label="Time scope"><button data-scope="today" title="Only what happened in the last 24 hours">Today</button><button data-scope="recent" title="Everything in the selected feed window, plus recently ended hazards">Recent</button></div>
     <div class="feed-state" id="feed-state" role="status"><span class="state-dot"></span><span id="freshness">Acquiring USGS feed…</span></div>
     <a class="ts-pill" id="ts-pill" hidden href="https://www.tsunami.gov/" target="_blank" rel="noopener" title="Active NWS tsunami alerts"><i></i><span></span></a>
 <div class="push-state" id="push-state" title="EMSC real-time push feed"><span class="push-dot"></span><span id="push-text">Push connecting</span></div>
@@ -39,7 +40,7 @@
       <div class="loading" id="loading"><span class="loading-orbit"></span><b>Establishing planetary link</b><small>USGS GeoJSON feeds</small></div>
       <div class="globe-caption">
         <span class="eyebrow">Live orbital view</span>
-        <h1>Earthquakes of consequence</h1>
+        <h1 id="caption-title">Earthquakes of consequence</h1>
         <p>Drag to orbit · Wheel to zoom · Click a quake or hazard</p>
       </div>
 
@@ -138,6 +139,6 @@
   </main>
   <div class="error-banner" id="error-banner" role="alert" hidden><b>Live data unavailable.</b> Last known results remain visible; retrying automatically.</div>
   <noscript><p class="noscript">JavaScript is required for the live globe and USGS feed.</p></noscript>
-  <script type="module" src="global.js?v=27"></script>
+  <script type="module" src="global.js?v=28"></script>
 </body>
 </html>

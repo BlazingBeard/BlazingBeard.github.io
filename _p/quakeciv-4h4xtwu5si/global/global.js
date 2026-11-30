@@ -391,7 +391,34 @@ function flyTo(lon, lat, targetZoom) {
 
 // ---------- filters & timeline ----------
 const feedInfo = () => FEEDS.find((f) => f[0] === feedKey);
-const windowStart = () => Date.now() - feedInfo()[2] * 864e5;
+// "today" = rolling last 24 h for quakes, hazards and the timeline; "recent" = the whole feed window
+const TODAY_MS = 864e5;
+let scope = localStorage.getItem("qc.scope") === "recent" ? "recent" : "today";
+const windowStart = () => Date.now() - (scope === "today" ? TODAY_MS : feedInfo()[2] * 864e5);
+const hzInScope = (h) => scope !== "today" || h.current || h.to >= Date.now() - TODAY_MS;
+const fmtDay = (t) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+function todayBrief() {
+  if (scope !== "today") return "";
+  const all = shown, n = all.length, top = n ? all.reduce((a, b) => (b.properties.mag || 0) > (a.properties.mag || 0) ? b : a) : null;
+  const m6 = all.filter((e) => (e.properties.mag || 0) >= 6).length, tsu = all.filter((e) => e.properties.tsunami).length;
+  const hz = hazards.filter((h) => hzInScope(h) && h.t !== "EQ"), hot = hz.filter((h) => h.alert !== "Green").length;
+  return `<div class="today-brief">
+    <p class="tb-head"><b>Today on Earth</b><span>Last 24 h · ${esc(feedInfo()[1].split("·")[1]?.trim() || "")}</span></p>
+    <div class="tb-tiles">
+      <div><b>${n}</b><span>quakes</span></div>
+      ${top ? `<button data-id="${esc(top.id)}" title="Fly to the strongest quake today"><b style="color:${magColor(top.properties.mag)}">M${(top.properties.mag || 0).toFixed(1)}</b><span>${esc(regionOf(top.properties.place))}</span></button>` : `<div><b>—</b><span>strongest</span></div>`}
+      <div><b class="${m6 ? "hot" : ""}">${m6}</b><span>M6+</span></div>
+      <button data-go="hazards" title="Open today's hazards"><b class="${hot ? "hot" : ""}">${hz.length}</b><span>hazards${hot ? ` · ${hot} orange/red` : ""}</span></button>
+      ${tsu ? `<div><b class="hot">${tsu}</b><span>tsunami flag${tsu > 1 ? "s" : ""}</span></div>` : ""}
+    </div></div>`;
+}
+function setScope(s) {
+  scope = s; localStorage.setItem("qc.scope", s);
+  document.querySelectorAll("#scope-toggle button").forEach((b) => { const on = b.dataset.scope === s; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on); });
+  $("caption-title").textContent = s === "today" ? "Today on Earth" : "Earthquakes of consequence";
+  if (playing) togglePlay();
+  cursor = null; applyFilters(); requestFrame();
+}
 const cursorTime = () => cursor ?? Date.now();
 function regionOf(place) {
   if (!place) return "Unspecified";
@@ -445,12 +472,12 @@ function togglePlay() {
 function renderList() {
   const rows = [...shown].sort((a, b) => b.properties.time - a.properties.time);
   const cap = 250, now = Date.now();
-  list.innerHTML = rows.slice(0, cap).map((e) => `<button class="event-row ${selected?.id === e.id ? "selected" : ""} ${e._prelim ? "prelim" : ""} ${arrivals.has(e.id) ? "fresh" : ""}" data-id="${esc(e.id)}">
+  list.innerHTML = todayBrief() + (rows.slice(0, cap).map((e) => `<button class="event-row ${selected?.id === e.id ? "selected" : ""} ${e._prelim ? "prelim" : ""} ${arrivals.has(e.id) ? "fresh" : ""}" data-id="${esc(e.id)}">
     <span class="event-mag" style="--row-color:${magColor(e.properties.mag)}">M${(e.properties.mag || 0).toFixed(1)}</span>
     <span><span class="event-place">${esc(e.properties.place || "Unspecified location")}</span><span class="event-meta">${e.geometry.coordinates[2].toFixed(1)} km deep · ${esc(e.properties.status)}${e._prelim ? " · EMSC" : ""}${e.properties.tsunami ? " · tsunami flag" : ""}${e.properties.alert ? ` · PAGER ${esc(e.properties.alert)}` : ""}${gdacsFor(e) ? ` · <b class="gd-tag" style="--hc:${HZ_ALERT[gdacsFor(e).alert]}">GDACS ${esc(gdacsFor(e).alert)}</b>` : ""}</span></span>
     <span class="event-age">${ageText(now - e.properties.time)}</span></button>`).join("")
     + (rows.length > cap ? `<p class="event-empty">Showing the latest ${cap} of ${rows.length}. Narrow with magnitude, region or the timeline.</p>` : "")
-    || `<p class="event-empty">No matching events in this window.</p>`;
+    || `<p class="event-empty">${scope === "today" ? "No quakes in this feed in the last 24 hours. Try Recent or a lower magnitude feed." : "No matching events in this window."}</p>`);
 }
 function bars(items, { color = "#c49a55", height = 70, labelEvery = 1 } = {}) {
   const max = Math.max(1, ...items.map((i) => i.v)), w = 100 / Math.max(1, items.length);
@@ -474,7 +501,7 @@ function renderStats() {
   const regions = new Map();
   for (const e of shown) { const r = regionOf(e.properties.place), o = regions.get(r) || { n: 0, max: 0 }; o.n++; o.max = Math.max(o.max, e.properties.mag || 0); regions.set(r, o); }
   const topRegions = [...regions].sort((a, b) => b[1].n - a[1].n).slice(0, 8), rmax = topRegions[0][1].n;
-  const days = feedInfo()[2], bucket = days === 1 ? 3600e3 : 864e5, start = windowStart(), end = cursorTime();
+  const days = scope === "today" ? 1 : feedInfo()[2], bucket = days === 1 ? 3600e3 : 864e5, start = windowStart(), end = cursorTime();
   const timeline = [];
   for (let t = start; t < end; t += bucket) timeline.push({ l: days === 1 ? new Date(t).getHours() + "h" : new Date(t).getDate() + "", t: fmtShort(t), v: shown.filter((e) => e.properties.time >= t && e.properties.time < t + bucket).length });
   const strongest = [...shown].sort((a, b) => (b.properties.mag || 0) - (a.properties.mag || 0)).slice(0, 5);
@@ -676,7 +703,7 @@ function buildUsgsShake(e, sm, cov, cont, expo, cit, alerts, comments, hist) {
   data.contours.sort((a, b) => a.v - b.v);
   if (cit?.all_cities?.length) data.cities = cit.all_cities.filter((c) => c.mmi >= 2).map((c) => ({ name: c.name, lon: +c.lon, lat: +c.lat, pop: +c.pop || 0, mmi: +c.mmi, cap: c.iscap })).sort(byImpact).slice(0, 16);
   else if (data.sample) data.cities = placesIn(data.sample, lon, lat, 1500);
-  if (Array.isArray(hist)) data.hist = hist.map((q) => ({ year: +String(q.Time).slice(0, 4), mag: +q.Magnitude, lon: +q.Lon, lat: +q.Lat, km: +q.Distance, deaths: +q.TotalDeaths || +q.ShakingDeaths || 0, maxmmi: +q.MaxMMI || 0 }))
+  if (Array.isArray(hist)) data.hist = hist.filter((q) => q && typeof q === "object").map((q) => ({ year: +String(q.Time).slice(0, 4), mag: +q.Magnitude, lon: +q.Lon, lat: +q.Lat, km: +q.Distance, deaths: +q.TotalDeaths || +q.ShakingDeaths || 0, maxmmi: +q.MaxMMI || 0 }))
     .filter((q) => isFinite(q.lon) && isFinite(q.lat) && isFinite(q.mag)).sort((a, b) => a.km - b.km).slice(0, 6);
   return data;
 }
@@ -2086,6 +2113,7 @@ function drawHazards(now) {
     if (tr && !(tr instanceof Promise)) drawTrack(ctx, tr, hzSel?.key === h.key);
   }
   for (const h of hazards) {
+    if (!hzInScope(h) && hzSel?.key !== h.key) continue;
     const p = project(h.lon, h.lat);
     if (!p.visible) continue;
     const r = (h.alert === "Red" ? 10 : h.alert === "Orange" ? 8.5 : h.current ? 6.6 : 5.4) * scale;
@@ -2175,22 +2203,24 @@ function selectHazard(h, { fly = true } = {}) {
 }
 function renderHazards() {
   const view = $("hazard-view");
-  const counts = Object.fromEntries(Object.keys(HZ).map((t) => [t, hazards.filter((h) => h.t === t).length]));
-  const tier = (h) => (HZ_RANK[h.alert] > 1 ? 2 : 0) + (h.current ? 1 : 0);
-  const rows = hazards.filter((h) => hzFilter === "all" || h.t === hzFilter)
+  const inScope = hazards.filter(hzInScope);
+  const counts = Object.fromEntries(Object.keys(HZ).map((t) => [t, inScope.filter((h) => h.t === t).length]));
+  // ongoing beats severity: a past red cyclone must never outrank what is happening now
+  const tier = (h) => (h.current ? 2 : 0) + (HZ_RANK[h.alert] > 1 ? 1 : 0);
+  const rows = inScope.filter((h) => hzFilter === "all" || h.t === hzFilter)
     .sort((a, b) => tier(b) - tier(a) || HZ_RANK[b.alert] - HZ_RANK[a.alert] || b.to - a.to);
   const live = hazards.filter((h) => h.current && h.t !== "EQ"), red = live.filter((h) => h.alert !== "Green").length;
   view.innerHTML = `<div class="hz-head">
       <p class="hz-sum"><b>${live.length}</b> active hazards${red ? ` · <b class="hot">${red}</b> orange/red` : ""}<span>GDACS (UN/EC) · ${hzBusy ? "updating…" : hzLoaded ? "updated " + agoText(Date.now() - hzLoaded) : "loading…"} · refresh 20 min</span></p>
-      <div class="hz-filters">${[["all", "All", hazards.length], ...Object.keys(HZ).map((t) => [t, HZ[t].plural, counts[t]])].map(([k, l, n]) => `<button class="${hzFilter === k ? "active" : ""}" data-hzf="${k}" ${n || k === "all" ? "" : "disabled"}>${k === "all" ? "" : hzIcon(k)}${l} <i>${n}</i></button>`).join("")}</div>
+      <div class="hz-filters">${[["all", "All", inScope.length], ...Object.keys(HZ).map((t) => [t, HZ[t].plural, counts[t]])].map(([k, l, n]) => `<button class="${hzFilter === k ? "active" : ""}" data-hzf="${k}" ${n || k === "all" ? "" : "disabled"}>${k === "all" ? "" : hzIcon(k)}${l} <i>${n}</i></button>`).join("")}</div>
       ${hzError ? `<p class="hz-err">${esc(hzError)}</p>` : ""}
     </div>` + (rows.map((h) => {
     const [sv] = hzSevShort(h);
     return `<button class="event-row hz-row ${hzSel?.key === h.key ? "selected" : ""} ${h.current ? "" : "past"}" data-hz="${esc(h.key)}">
       <span class="event-mag hz-badge" style="--row-color:${HZ_ALERT[h.alert]};--hc:${HZ[h.t]?.c}">${hzIcon(h.t)}</span>
-      <span><span class="event-place">${esc(h.name)}</span><span class="event-meta"><b style="color:${HZ_ALERT[h.alert]}">${esc(h.alert)}</b> · ${esc(hzWhere(h))} · ${esc(sv)}${h.current ? " · ongoing" : ""}</span></span>
+      <span><span class="event-place">${esc(h.name)}</span><span class="event-meta"><b style="color:${HZ_ALERT[h.alert]}">${esc(h.alert)}</b> · ${esc(hzWhere(h))} · ${esc(sv)}${h.current ? " · ongoing" : ` · ended ${esc(fmtDay(h.to))}`}</span></span>
       <span class="event-age">${ageText(Date.now() - (h.current ? h.from : h.to))}</span></button>`;
-  }).join("") || `<p class="event-empty">${hzBusy || !hzLoaded ? "Loading GDACS hazards…" : "No hazards of this type in the window."}</p>`);
+  }).join("") || `<p class="event-empty">${hzBusy || !hzLoaded ? "Loading GDACS hazards…" : scope === "today" ? "No hazards of this type active in the last 24 hours." : "No hazards of this type in the window."}</p>`);
 }
 function hzLegend() {
   $("hz-legend").innerHTML = ["TC", "VO", "FL", "DR", "WF"].map((t) => `<span style="--hc:${HZ[t].c}">${hzIcon(t)}${HZ[t].name}</span>`).join("")
@@ -2692,7 +2722,12 @@ for (const [id, value] of [["filter-all", 0], ["filter-4", 4], ["filter-5", 5]])
 $("tab-events").addEventListener("click", () => setTab("events"));
 $("tab-stats").addEventListener("click", () => setTab("stats"));
 $("tab-hazards").addEventListener("click", () => setTab("hazards"));
-$("event-list").addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b) select(events.find((x) => x.id === b.dataset.id)); });
+$("event-list").addEventListener("click", (e) => {
+  const g = e.target.closest("[data-go]"); if (g) return setTab(g.dataset.go);
+  const b = e.target.closest("[data-id]"); if (b) select(events.find((x) => x.id === b.dataset.id));
+});
+document.querySelectorAll("#scope-toggle button").forEach((b) => b.addEventListener("click", () => setScope(b.dataset.scope)));
+setScope(scope);
 $("stats-view").addEventListener("click", (e) => {
   const b = e.target.closest("[data-id]"); if (b) return select(events.find((x) => x.id === b.dataset.id));
   const r = e.target.closest("[data-region]");
