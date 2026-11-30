@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="theme-color" content="#07111d">
   <title>QuakeCiv Global — live global seismic intelligence</title>
   <meta name="description" content="An interactive globe of worldwide earthquakes, plate boundaries and USGS impact products, built on free public feeds.">
-  <link rel="stylesheet" href="global.css?v=28">
+  <link rel="stylesheet" href="global.css?v=32">
 </head>
 <body>
   <header class="topbar">
@@ -20,6 +20,7 @@
     <div class="feed-state" id="feed-state" role="status"><span class="state-dot"></span><span id="freshness">Acquiring USGS feed…</span></div>
     <a class="ts-pill" id="ts-pill" hidden href="https://www.tsunami.gov/" target="_blank" rel="noopener" title="Active NWS tsunami alerts"><i></i><span></span></a>
 <div class="push-state" id="push-state" title="EMSC real-time push feed"><span class="push-dot"></span><span id="push-text">Push connecting</span></div>
+    <button class="update-btn hud-btn" id="hud-toggle" aria-pressed="false" title="Military HUD view (H)">&#9678; HUD</button>
     <button class="update-btn wg-btn" id="wg-toggle" aria-pressed="false" title="Drop a hypothetical earthquake anywhere">&#9876; Wargame</button>
     <div class="update-ctl">
       <span class="countdown" id="countdown" title="Time until the next USGS check">Next check —:—</span>
@@ -35,6 +36,7 @@
       <canvas id="shake" aria-hidden="true"></canvas>
       <canvas id="quakes" aria-hidden="true"></canvas>
       <div id="labels" class="labels" aria-hidden="true"></div>
+      <canvas id="hud" class="hud" aria-hidden="true"></canvas>
       <div id="hover" class="hover-tip" hidden></div>
       <div id="live-toasts" class="live-toasts stage-ui" aria-live="polite"></div>
       <div class="loading" id="loading"><span class="loading-orbit"></span><b>Establishing planetary link</b><small>USGS GeoJSON feeds</small></div>
@@ -131,7 +133,7 @@
       <div id="stats-view" class="stats-view" hidden></div>
 <div id="hazard-view" class="event-list hazard-view" hidden></div>
       <footer class="intel-foot">
-        <span>USGS · EMSC · GDACS · IOC · NOAA NCEI · Natural Earth · PB2002 (Bird 2003)</span>
+        <span>USGS · EMSC · GDACS · IOC · NOAA NCEI · NASA GIBS · Esri · Wikimedia Commons · USGS AshCam · Caltrans · NOAA NDBC · Wikidata · © OpenStreetMap contributors · Natural Earth · PB2002 (Bird 2003)</span>
         <span id="refresh-note">Live push · 1 min check · 15 min sync</span>
         <span class="credit">Built by HowardAI · inspired by Andrej Karpathy's <a href="https://karpathy.ai/usaciv/" target="_blank" rel="noopener">USACiv</a> experiment (MIT)</span>
       </footer>
@@ -139,6 +141,6 @@
   </main>
   <div class="error-banner" id="error-banner" role="alert" hidden><b>Live data unavailable.</b> Last known results remain visible; retrying automatically.</div>
   <noscript><p class="noscript">JavaScript is required for the live globe and USGS feed.</p></noscript>
-  <script type="module" src="global.js?v=28"></script>
+  <script type="module" src="global.js?v=32"></script>
 </body>
 </html>

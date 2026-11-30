@@ -118,7 +118,7 @@ function pathFor(points, close) {
 function requestFrame() { if (!raf) raf = requestAnimationFrame(draw); }
 function resize() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
-  for (const c of [canvas, qcanvas, shakeCanvas]) { c.width = Math.round(stage.clientWidth * dpr); c.height = Math.round(stage.clientHeight * dpr); }
+  for (const c of [canvas, qcanvas, shakeCanvas, $("hud")]) { c.width = Math.round(stage.clientWidth * dpr); c.height = Math.round(stage.clientHeight * dpr); }
   requestFrame();
 }
 function draw() {
@@ -309,9 +309,138 @@ function drawQuakes(now) {
     const pulse = (now / 1600) % 1;
     qctx.globalAlpha = 1 - pulse; qctx.beginPath(); qctx.arc(x, y, r + 6 + pulse * 26, 0, Math.PI * 2); qctx.stroke(); qctx.globalAlpha = 1;
   }
+  hudFrame(now);
 }
-let lastPulse = 0;
-function pulseLoop(now) {
+// ---------- v32: military HUD view (NVG / FLIR / TAC), drawn on its own canvas ----------
+const HUD_MODES = ["off", "nvg", "flir", "tac"];
+const HUD_INFO = { nvg: ["NVG", "#8dff9e", "night vision"], flir: ["FLIR", "#f2f2f2", "thermal, white-hot"], tac: ["TAC", "#ffb547", "tactical amber"] };
+const hudParam = new URLSearchParams(location.search).get("hud");
+let hudMode = HUD_MODES.includes(hudParam) ? hudParam : HUD_MODES.includes(localStorage.getItem("qc.hud")) ? localStorage.getItem("qc.hud") : "off";
+let hudOnAt = -1e9, hudLockId = null, hudLockAt = 0, hudTopRef = null, hudTop = [];
+function setHud(m) {
+  hudMode = m; localStorage.setItem("qc.hud", m); hudOnAt = performance.now();
+  if (m === "off") document.documentElement.removeAttribute("data-hud"); else document.documentElement.setAttribute("data-hud", m);
+  const b = $("hud-toggle");
+  b.setAttribute("aria-pressed", String(m !== "off"));
+  b.textContent = m === "off" ? "◎ HUD" : `◎ HUD · ${HUD_INFO[m][0]}`;
+  b.title = `Military HUD view (H) · ${m === "off" ? "off" : HUD_INFO[m][2]} · click to cycle Off → NVG → FLIR → TAC`;
+  requestFrame();
+}
+const hudNext = () => setHud(HUD_MODES[(HUD_MODES.indexOf(hudMode) + 1) % HUD_MODES.length]);
+$("hud-toggle").addEventListener("click", hudNext);
+addEventListener("keydown", (e) => {
+  if ((e.key !== "h" && e.key !== "H") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  hudNext();
+});
+const hudLon = (d) => { d = ((d + 540) % 360) - 180; return Math.abs(d) < 0.05 || Math.abs(Math.abs(d) - 180) < 0.05 ? `${Math.round(Math.abs(d))}` : `${Math.abs(d).toFixed(Math.abs(d) % 1 ? 1 : 0)}${d < 0 ? "W" : "E"}`; };
+const hudLL = (lat, lon) => `${Math.abs(lat).toFixed(2)}${lat >= 0 ? "N" : "S"} ${hudLon(+lon.toFixed(2))}`;
+function hudBrackets(ctx, x, y, hw, hh, k) {
+  ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const px = x + sx * hw, py = y + sy * hh;
+    ctx.moveTo(px - sx * k, py); ctx.lineTo(px, py); ctx.lineTo(px, py - sy * k);
+  }
+  ctx.stroke();
+}
+function hudFrame(now) {
+  const c = $("hud"); if (!c) return;
+  const ctx = c.getContext("2d");
+  if (hudMode === "off") { if (c._on) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height); c._on = false; } return; }
+  c._on = true;
+  const w = stage.clientWidth, h = stage.clientHeight, dpr = c.width / Math.max(1, w);
+  const col = HUD_INFO[hudMode][1], cx = w * .5, cy = h * .48, R = radiusPx(), mag = magnification();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.2; ctx.shadowColor = "rgba(0,0,0,.95)"; ctx.shadowBlur = 4;
+  ctx.font = "10.5px Consolas, 'Courier New', monospace"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
+  // frame corners
+  ctx.globalAlpha = .7; hudBrackets(ctx, cx, h / 2, w / 2 - 10, h / 2 - 10, 38);
+  // classification strip
+  ctx.globalAlpha = .75; ctx.fillText("UNCLASSIFIED // OPEN-SOURCE DATA // QUAKECIV SEISMIC ISR", cx, 13);
+  // ranging ring on the globe limb
+  if (R < Math.max(w, h)) {
+    ctx.globalAlpha = .28; ctx.beginPath(); ctx.arc(cx, cy, R + 6, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    for (let a = 0; a < 360; a += 5) { const t = a * rad, l = a % 30 ? 4 : 10; ctx.moveTo(cx + Math.cos(t) * (R + 6), cy + Math.sin(t) * (R + 6)); ctx.lineTo(cx + Math.cos(t) * (R + 6 + l), cy + Math.sin(t) * (R + 6 + l)); }
+    ctx.stroke();
+  }
+  // centre reticle
+  ctx.globalAlpha = .85; ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath();
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(cx + dx * 30, cy + dy * 30); ctx.lineTo(cx + dx * 64, cy + dy * 64); }
+  ctx.moveTo(cx - 2, cy); ctx.lineTo(cx + 2, cy); ctx.moveTo(cx, cy - 2); ctx.lineTo(cx, cy + 2);
+  ctx.stroke();
+  // heading tape: centre longitude
+  const tw = clamp(w * .26, 220, 360), ty = 52, ppd = clamp(2.4 * mag, 2.4, 60);
+  const minor = [1, 5, 10, 30].find((s) => s * ppd >= 9) || 30, major = { 1: 5, 5: 15, 10: 30, 30: 90 }[minor];
+  ctx.globalAlpha = .85; ctx.beginPath(); ctx.moveTo(cx - tw / 2, ty); ctx.lineTo(cx + tw / 2, ty);
+  const span = tw / 2 / ppd;
+  for (let d = Math.ceil((centerLon - span) / minor) * minor; d <= centerLon + span; d += minor) {
+    const x = cx + (d - centerLon) * ppd, big = ((d % major) + major) % major === 0;
+    ctx.moveTo(x, ty); ctx.lineTo(x, ty - (big ? 9 : 4));
+    if (big) ctx.fillText(hudLon(d), x, ty - 17);
+  }
+  ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, ty + 3); ctx.lineTo(cx - 5, ty + 10); ctx.lineTo(cx + 5, ty + 10); ctx.closePath(); ctx.fill();
+  ctx.strokeRect(cx - 34, ty + 13, 68, 16); ctx.fillText(hudLon(centerLon), cx, ty + 21.5);
+  // altitude ladder (notional view altitude)
+  const alt = 35786 / mag, lx = 34, K = 120;
+  ctx.textAlign = "left"; ctx.globalAlpha = .8; ctx.beginPath(); ctx.moveTo(lx, cy - 110); ctx.lineTo(lx, cy + 110);
+  for (const t of [100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5]) {
+    const y = cy - (Math.log10(t) - Math.log10(alt)) * K; if (Math.abs(y - cy) > 108) continue;
+    ctx.moveTo(lx, y); ctx.lineTo(lx + 8, y); if (Math.abs(y - cy) > 12) ctx.fillText(t >= 1e3 ? `${t / 1e3}K` : `${t}`, lx + 12, y);
+  }
+  ctx.stroke();
+  ctx.fillText("VIEW ALT KM", lx - 6, cy - 122);
+  ctx.strokeRect(lx + 8, cy - 8, 58, 16); ctx.fillText(Math.round(alt).toLocaleString("en-US"), lx + 13, cy + .5);
+  // tracking boxes on the strongest visible events
+  if (hudTopRef !== shown) { hudTopRef = shown; hudTop = shown.filter((e) => !e._sim).slice().sort((a, b) => (b.properties.mag || 0) - (a.properties.mag || 0)).slice(0, 6); }
+  ctx.globalAlpha = .7; ctx.lineWidth = 1;
+  hudTop.forEach((e, i) => {
+    if (!e._vis || e === selected) return;
+    const b = (e._r || 4) + 7; ctx.strokeRect(e._x - b, e._y - b, b * 2, b * 2);
+    ctx.fillText(`TK0${i + 1} M${(e.properties.mag || 0).toFixed(1)}`, e._x + b + 4, e._y - b + 4);
+  });
+  // target lock on the selection
+  ctx.lineWidth = 1.5; ctx.globalAlpha = 1;
+  if (selected?._vis && (shown.includes(selected) || selected._sim)) {
+    if (hudLockId !== selected.id) { hudLockId = selected.id; hudLockAt = now; }
+    const k = clamp((now - hudLockAt) / 450, 0, 1), e = selected, p = e.properties, [lon, lat, dep] = e.geometry.coordinates;
+    const b = (e._r || 5) + 14 + (1 - k) * 46, x = e._x, y = e._y;
+    hudBrackets(ctx, x, y, b, b, 9);
+    ctx.beginPath(); ctx.moveTo(x - b - 8, y); ctx.lineTo(x - b + 3, y); ctx.moveTo(x + b - 3, y); ctx.lineTo(x + b + 8, y); ctx.moveTo(x, y - b - 8); ctx.lineTo(x, y - b + 3); ctx.moveTo(x, y + b - 3); ctx.lineTo(x, y + b + 8); ctx.stroke();
+    const pd = Math.hypot(x - cx, y - cy);
+    if (pd > 70) {
+      ctx.globalAlpha = .45; ctx.setLineDash([4, 5]); ctx.beginPath();
+      ctx.moveTo(cx + (x - cx) / pd * 30, cy + (y - cy) / pd * 30); ctx.lineTo(x - (x - cx) / pd * (b + 4), y - (y - cy) / pd * (b + 4)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = .9; ctx.textAlign = "center";
+      ctx.fillText(`RNG ${Math.round(arcDegrees(centerLon, centerLat, lon, lat) * 111.2).toLocaleString("en-US")} KM`, (cx + x) / 2, (cy + y) / 2 - 9);
+    }
+    const lines = [
+      `${e._sim ? "SCENARIO" : "TGT"} ${k < 1 ? "ACQUIRING" : Math.floor(now / 500) % 2 ? "LOCK" : ""}`,
+      `M${(p.mag || 0).toFixed(1)} ${String(p.magType || "").toUpperCase()}`,
+      `DEPTH ${Math.round(dep)} KM`, hudLL(lat, lon),
+      e._sim ? "HYPOTHETICAL" : `T+${ageText(Date.now() - p.time).toUpperCase()}`,
+    ];
+    const lw = 132, right = x + b + 14 + lw < w - 230, tx = right ? x + b + 14 : x - b - 14 - lw;
+    ctx.globalAlpha = .6; ctx.shadowBlur = 0; ctx.fillStyle = "#000"; ctx.fillRect(tx - 6, y - b - 3, lw + 4, lines.length * 14 + 4); ctx.fillStyle = col; ctx.shadowBlur = 4;
+    ctx.globalAlpha = 1; ctx.textAlign = "left";
+    lines.forEach((t, i) => ctx.fillText(t, tx, y - b + 6 + i * 14));
+  } else hudLockId = null;
+  // telemetry strip above the timebar
+  const d = new Date(), z = (n) => String(n).padStart(2, "0");
+  ctx.globalAlpha = .85; ctx.textAlign = "center";
+  ctx.fillText(`${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}Z  ·  CTR ${hudLL(centerLat, centerLon)}  ·  ${mag.toFixed(1)}×  ·  TRK ${shown.length}  ·  PUSH ${String(pushState).toUpperCase()}  ·  ${HUD_INFO[hudMode][0]}`, cx, h - 80);
+  // boot sweep when the mode changes
+  const bt = now - hudOnAt;
+  if (bt < 1500) {
+    const y = bt / 1500 * h; ctx.globalAlpha = .5 * (1 - bt / 1500); ctx.fillRect(0, y - 1, w, 2);
+    ctx.globalAlpha = Math.floor(bt / 180) % 2 ? 1 : .35; ctx.font = "bold 13px Consolas, monospace";
+    ctx.fillText(`HUD ONLINE · ${HUD_INFO[hudMode][0]} · ${HUD_INFO[hudMode][2].toUpperCase()}`, cx, cy + 92);
+  }
+  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+}
+let lastPulse = 0;function pulseLoop(now) {
   if (now - lastPulse > 33 && !raf) { lastPulse = now; drawQuakes(now); }
   requestAnimationFrame(pulseLoop);
 }
@@ -523,7 +652,7 @@ function setTab(t) {
 
 // ---------- event intelligence ----------
 function nearestCities(lon, lat, n = 3) {
-  return cities.map(([name, country, pop, , clon, clat]) => ({ name, country, pop, km: arcDegrees(lon, lat, clon, clat) * 111.195, dir: compass(bearing(clon, clat, lon, lat)) }))
+  return cities.map(([name, country, pop, , clon, clat]) => ({ name, country, pop, lon: clon, lat: clat, km: arcDegrees(lon, lat, clon, clat) * 111.195, dir: compass(bearing(clon, clat, lon, lat)) }))
     .sort((a, b) => a.km - b.km).slice(0, n);
 }
 function nearestBoundary(lon, lat) {
@@ -562,6 +691,7 @@ function select(e, { fly = true } = {}) {
         ? `<div><b>${esc(p.net)}</b><span>Reporting agency</span></div><div><b>${agoText(Date.now() - p.time)}</b><span>Detected · awaiting USGS</span></div>`
         : `<div><b>${p.sig ?? "—"}</b><span>USGS significance</span></div><div><b>${p.felt ?? 0}</b><span>"Did you feel it?" reports</span></div>`}
     </div>
+    <div id="eyes" class="eyes"></div>
     ${e._prelim ? `<div class="flag prelim"><b>Preliminary · EMSC real-time</b><span>Pushed by the European-Mediterranean Seismological Centre (reported by ${esc(p.net)}) seconds to minutes after the event. Location and magnitude may change; it is replaced automatically when USGS publishes.</span></div>` : ""}
     ${p.tsunami ? `<div class="flag tsunami"><b>Tsunami flag set</b><span>USGS sets this for large oceanic events. It is not a warning; check <a href="https://www.tsunami.gov/" target="_blank" rel="noopener">tsunami.gov</a>.</span></div>` : ""}
     ${gdacsFor(e) ? `<div class="flag gdacs" style="--hc:${HZ_ALERT[gdacsFor(e).alert]}"><b>GDACS ${esc(gdacsFor(e).alert)} alert: ${esc(HZ_MEAN[gdacsFor(e).alert])}</b><span>Humanitarian-impact rating from the UN/EC Global Disaster Alert and Coordination System. ${gdacsFor(e).url.report ? `<a href="${esc(gdacsFor(e).url.report)}" target="_blank" rel="noopener">GDACS report</a>` : ""}</span></div>` : ""}
@@ -582,6 +712,7 @@ function select(e, { fly = true } = {}) {
   if (fly && !e._sim) armAutoClose();
   if (shake?.id !== e.id) shake = null;
   if (aft?.id !== e.id) aft = null;
+  if (eyes?.key !== e.id || !$("eyes")?.childElementCount) eyesFor({ key: e.id, title: `M${(p.mag || 0).toFixed(1)} · ${p.place || ""}`, lon, lat, t0: p.time, t1: p.time, half: clamp(.8 * 1.5 ** ((p.mag || 5) - 5), .8, 5), camKm: Math.round(clamp(100 * 1.5 ** ((p.mag || 5) - 5), 100, 400)), z: 9, near: near[0], what: e._sim ? "scenario epicentre" : "epicentre", tab: e._sim ? "hires" : "day" });
   setupWaveFor(e);
   tsunamiFor(e);
   if (e._sim) wgBrief(e);
@@ -610,6 +741,330 @@ async function loadRemoteDetail(e) {
     if (selected?.id === e.id) { $("intel-remote").innerHTML = `<p class="muted">Extended USGS products unavailable right now.</p>`; if (!shake) setEstimate(e); loadAftershocks(e, null); }
   }
 }
+
+// ---------- v29 eyes on the epicentre: Esri hi-res chip, NASA VIIRS before/after swipe, night lights, Commons ground photos ----------
+const EYES_DAY = ["VIIRS_NOAA20_CorrectedReflectance_TrueColor", "VIIRS_NOAA21_CorrectedReflectance_TrueColor", "MODIS_Aqua_CorrectedReflectance_TrueColor"];
+const EYES_NIGHT = ["VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance", "VIIRS_NOAA21_DayNightBand_At_Sensor_Radiance"];
+const EYES_SAT = { VIIRS_NOAA20_CorrectedReflectance_TrueColor: "NOAA-20 VIIRS", VIIRS_NOAA21_CorrectedReflectance_TrueColor: "NOAA-21 VIIRS", MODIS_Aqua_CorrectedReflectance_TrueColor: "Aqua MODIS", VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance: "NOAA-20 VIIRS Day/Night Band", VIIRS_NOAA21_DayNightBand_At_Sensor_Radiance: "NOAA-21 VIIRS Day/Night Band" };
+const EYES_ZOOMS = [[6, "Region"], [9, "Area"], [12, "Town"], [15, "Street"]];
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+const DAY_MS = 864e5, eyesCache = new Map();
+let eyes = null;
+const isoDay = (t) => new Date(t).toISOString().slice(0, 10);
+const dayStart = (t) => Math.floor(t / DAY_MS) * DAY_MS;
+const fmtMD = (t) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+let eyesOpen = localStorage.getItem("qc.eyes") === "1";
+const EYES_TABS = [["day", "Before / after"], ["night", "Night lights"], ["hires", "Hi-res"], ["photos", "Photos"], ["cams", "Cams"]];
+const EYES_SHORT = { day: "◐ Sat", night: "☾ Night", hires: "⌖ Hi-res", photos: "▣ Photos", cams: "◉ Cams" };
+const EYES_N = { photos: "ph", cams: "cam" };
+const eyesCredit = `<p class="eyes-credit">Satellite: NASA GIBS / ESDIS (NOAA-20/21 VIIRS, Aqua MODIS) · Hi-res: Esri, Vantor, Earthstar Geographics, GIS User Community · Photos: Wikimedia Commons contributors, license per photo · Cams: USGS AshCam, Caltrans, NOAA NDBC, Wikidata, OpenStreetMap contributors</p>`;
+function eyesFor(o) {
+  eyes?.ctl.abort(); eyesLbClose();
+  const el = $("eyes"); if (!el) { eyes = null; eyesPopHide(); return; }
+  const prev = eyes?.key === o.key ? eyes : null;
+  clearTimeout(eyes?.camT);
+  eyes = { ...o, ctl: new AbortController(), tab: prev?.tab || o.tab || "day", z: prev?.z || o.z || 9, labels: prev ? prev.labels : true, x: prev?.x ?? 50, photos: null, cams: null };
+  el.innerHTML = `<div class="eyes-launch"><span>Eyes on the ${esc(o.what || "epicentre")}</span><div class="eyes-lbtns">${EYES_TABS.map(([k]) => `<button data-eo="${k}">${EYES_SHORT[k]}${EYES_N[k] ? ` <i id="eyes-${EYES_N[k]}-n">…</i>` : ""}</button>`).join("")}</div></div>`;
+  el.onclick = (ev) => { const b = ev.target.closest("[data-eo]"); if (b) eyesOpenPop(b.dataset.eo); };
+  eyesPhotos(); eyesCams(false);
+  eyesOpen ? eyesPopRender() : eyesPopHide();
+  eyesSync();
+}
+function eyesSync() {
+  $("eyes")?.querySelectorAll("[data-eo]").forEach((b) => b.classList.toggle("active", eyesOpen && eyes?.tab === b.dataset.eo));
+  $("eyes-pop")?.querySelectorAll("[data-et]").forEach((b) => b.classList.toggle("active", eyes?.tab === b.dataset.et));
+  const n = eyes?.photos ? String(eyes.photos.length) : eyes?.photosErr ? "–" : "…";
+  document.querySelectorAll("#eyes-ph-n, #eyes-ph-n2").forEach((i) => { i.textContent = n; });
+  const c = eyes?.cams ? String(eyes.cams.live.length + eyes.cams.links.length) + (eyes.cams.osm ? "" : "+") : "…";
+  document.querySelectorAll("#eyes-cam-n, #eyes-cam-n2").forEach((i) => { i.textContent = c; });
+}
+function eyesOpenPop(t) {
+  if (!eyes) return;
+  if (eyesOpen && eyes.tab === t && $("eyes-pop") && !$("eyes-pop").hidden) return eyesClosePop();
+  eyesOpen = true; localStorage.setItem("qc.eyes", "1"); cancelAutoClose();
+  const same = !$("eyes-pop")?.hidden && $("eyes-stage");
+  eyes.tab = t; same ? eyesTab(t) : eyesPopRender();
+}
+function eyesPopRender() {
+  const E = eyes; if (!E) return;
+  let pop = $("eyes-pop");
+  if (!pop) {
+    pop = document.createElement("div"); pop.id = "eyes-pop"; pop.className = "eyes-pop stage-ui"; $("world-stage").appendChild(pop);
+    for (const ev of ["pointerdown", "wheel"]) pop.addEventListener(ev, () => bumpAutoClose(), { passive: true });
+  }
+  pop.hidden = false;
+  pop.innerHTML = `<div class="ep-head"><div><span>Eyes on the ${esc(E.what || "epicentre")}</span><b>${esc(E.title || "")}</b></div><button class="ep-x" aria-label="Close imagery" title="Close imagery">×</button></div>
+    <div class="eyes-tabs" role="tablist">${EYES_TABS.map(([k, l]) => `<button data-et="${k}">${l}${EYES_N[k] ? ` <i id="eyes-${EYES_N[k]}-n2">…</i>` : ""}</button>`).join("")}</div>
+    <div class="eyes-stage" id="eyes-stage"></div>
+    ${eyesCredit}`;
+  pop.querySelector(".eyes-tabs").onclick = (ev) => { const b = ev.target.closest("[data-et]"); if (b) eyesTab(b.dataset.et); };
+  pop.querySelector(".ep-x").onclick = eyesClosePop;
+  eyesTab(E.tab);
+}
+function eyesPopHide() { clearTimeout(eyes?.camT); const pop = $("eyes-pop"); if (pop) { pop.hidden = true; pop.innerHTML = ""; } }
+function eyesClosePop() { eyesOpen = false; localStorage.setItem("qc.eyes", "0"); eyesPopHide(); eyesSync(); }
+function eyesTab(t) {
+  if (!eyes) return;
+  eyes.tab = t; eyesSync(); clearTimeout(eyes.camT);
+  if (!$("eyes-stage")) return;
+  t === "hires" ? eyesChip() : t === "photos" ? eyesPhotosRender() : t === "cams" ? (eyesCamsRender(), eyesCams(true)) : eyesSwipe(t);
+}
+function eyesBox(lon, lat, half) {
+  const hl = Math.min(half / Math.max(.25, Math.cos(lat * Math.PI / 180)), 40);
+  const la0 = clamp(lat - half, -89.9, 89.9), la1 = clamp(lat + half, -89.9, 89.9);
+  let lo0 = lon - hl, lo1 = lon + hl;
+  if (lo0 < -180) { lo1 -= lo0 + 180; lo0 = -180; } else if (lo1 > 180) { lo0 -= lo1 - 180; lo1 = 180; }
+  return { bbox: [la0, lo0, la1, lo1].map((v) => v.toFixed(4)).join(","), fx: (lon - lo0) / (lo1 - lo0), fy: (la1 - lat) / (la1 - la0) };
+}
+const snapUrl = (layer, day, bbox, px, overlay) => `https://wvs.earthdata.nasa.gov/api/v1/snapshot?REQUEST=GetSnapshot&TIME=${day}&BBOX=${bbox}&CRS=EPSG:4326&LAYERS=${layer}${overlay ? ",Coastlines_15m" : ""}&WIDTH=${px}&HEIGHT=${px}&FORMAT=image/jpeg`;
+async function snapScore(url, signal, cloudy) {
+  const r = await fetch(url, { signal }); if (!r.ok) throw new Error(r.status);
+  const blob = await r.blob(); if (blob.size < 300) return null;
+  const bmp = await createImageBitmap(blob), c = document.createElement("canvas"); c.width = c.height = 48;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0, 48, 48);
+  const d = g.getImageData(0, 0, 48, 48).data; let cloud = 0, none = 0, n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mx < 6) none++; else if (cloudy && mn > 165 && mx - mn < 32) cloud++; }
+  if (none / n > .6) return null;
+  return (cloudy ? cloud / n : 0) + 1.5 * none / n;
+}
+// Overpass ~13:30 local (day) / ~01:30 local (night); a day counts as "after" only if its pass follows the event.
+const passAt = (day, lon, night) => day + ((night ? 1.5 : 13.5) - lon / 15) * 36e5;
+async function eyesPick(layers, days, box, night, signal, latest) {
+  for (const layer of layers) {
+    const scored = await Promise.all(days.map(async (d) => { try { const s = await snapScore(snapUrl(layer, isoDay(d), box.bbox, 64), signal, !night && !latest); return s == null ? null : { d, s, layer }; } catch (err) { if (signal.aborted) throw err; return null; } }));
+    const ok = scored.filter(Boolean).sort(latest ? (a, b) => (a.s > .3) - (b.s > .3) || b.d - a.d : (a, b) => a.s - b.s || a.d - b.d);
+    if (ok.length) return ok[0];
+  }
+  return null;
+}
+async function eyesSwipe(mode) {
+  const st = $("eyes-stage"), E = eyes; if (!st || !E) return;
+  const night = mode === "night", key = `${E.key}:${mode}`, box = eyesBox(E.lon, E.lat, E.half);
+  st.innerHTML = `<div class="eyes-swipe loading" style="--fx:${(box.fx * 100).toFixed(1)}%;--fy:${(box.fy * 100).toFixed(1)}%"><div class="eyes-spin"><i></i><span>Searching ${night ? "night passes" : "the least cloudy satellite passes"}…</span></div></div>`;
+  try {
+    let res = eyesCache.get(key);
+    if (!res) {
+      const now = Date.now(), d0 = dayStart(E.t0), lastDay = dayStart(Math.min(now - 3 * 36e5, (E.t1 || E.t0) + 4 * DAY_MS));
+      const pre = (night ? [7, 8, 10] : [1, 2, 3, 5, 8]).map((k) => d0 - k * DAY_MS).filter((d) => passAt(d, E.lon, night) < E.t0);
+      if (!pre.length) pre.push(d0 - 7 * DAY_MS);
+      const postAll = [];
+      for (let d = d0; d <= lastDay; d += DAY_MS) if (passAt(d, E.lon, night) > E.t0 && passAt(d, E.lon, night) < now - 3 * 36e5) postAll.push(d);
+      const post = postAll.slice(-5);
+      const [b, a] = await Promise.all([eyesPick(night ? EYES_NIGHT : EYES_DAY, pre, box, night, E.ctl.signal), post.length ? eyesPick(night ? EYES_NIGHT : EYES_DAY, post, box, night, E.ctl.signal, E.latest) : null]);
+      res = { b, a, box, pending: !post.length };
+      if (b || a) eyesCache.set(key, res);
+    }
+    if (eyes !== E || E.tab !== mode) return;
+    eyesSwipeRender(st, res, night);
+  } catch (err) {
+    if (!E.ctl.signal.aborted && eyes === E) st.innerHTML = `<p class="muted">NASA imagery is unavailable right now. Try Hi-res.</p>`;
+  }
+}
+function eyesSwipeHtml(res, night, px, big) {
+  const { b, a, box } = res, km = Math.round(eyes.half * 2 * 111.2);
+  const img = (p, cls) => p ? `<img class="${cls}" alt="" src="${snapUrl(p.layer, isoDay(p.d), box.bbox, px, !night)}">` : "";
+  const after = a || null, sat = EYES_SAT[(after || b).layer];
+  return `<div class="eyes-swipe${big ? " big" : ""}${after ? "" : " single"}" style="--x:${eyes.x}%;--fx:${(box.fx * 100).toFixed(1)}%;--fy:${(box.fy * 100).toFixed(1)}%">
+      ${img(b, "eb")}${img(after, "ea")}<i class="eyes-x"></i>
+      ${after ? `<span class="eyes-bar"></span><span class="eyes-knob">⇆</span>` : ""}
+      ${b ? `<span class="eyes-tag l">Before · ${fmtMD(b.d)}</span>` : ""}
+      <span class="eyes-tag r">${after ? `After · ${fmtMD(after.d)}` : res.pending ? "After · next pass pending" : "No clear after pass"}</span>
+      ${big ? "" : `<button class="eyes-big" title="Expand">⤢</button>`}
+    </div>
+    <p class="eyes-cap">${esc(sat)} ${night ? "night radiance" : "true colour"} · ~${km} km across · ${night ? "city lights &amp; fires; compare for blackouts (moonlight &amp; cloud vary)" : eyes.latest ? "clearest before, latest after" : "least-cloudy pass chosen automatically"}${after ? " · drag to swipe" : ""}</p>`;
+}
+function eyesSwipeRender(st, res, night) {
+  if (!res.b && !res.a) { st.innerHTML = `<p class="muted">No usable ${night ? "night" : "daytime"} passes were found for this window.</p>`; return; }
+  st.innerHTML = eyesSwipeHtml(res, night, 640, false);
+  bindSwipe(st.querySelector(".eyes-swipe"));
+  st.querySelector(".eyes-big")?.addEventListener("click", () => { eyesLb(`<div class="eyes-lb-stage">${eyesSwipeHtml(res, night, 1400, true)}</div>`); bindSwipe($("eyes-lb").querySelector(".eyes-swipe")); });
+}
+function bindSwipe(sw) {
+  if (!sw || sw.classList.contains("single")) return;
+  let drag = false;
+  const move = (x) => { const r = sw.getBoundingClientRect(); eyes && (eyes.x = clamp((x - r.left) / r.width * 100, 0, 100)); sw.style.setProperty("--x", (eyes?.x ?? 50) + "%"); };
+  sw.addEventListener("pointerdown", (e) => { if (e.target.closest(".eyes-big")) return; drag = true; sw.setPointerCapture(e.pointerId); move(e.clientX); e.preventDefault(); });
+  sw.addEventListener("pointermove", (e) => drag && move(e.clientX));
+  sw.addEventListener("pointerup", () => { drag = false; });
+}
+function eyesChip() {
+  const st = $("eyes-stage"), E = eyes; if (!st || !E) return;
+  const z = E.z, n = 2 ** z, s = Math.sin(clamp(E.lat, -85, 85) * Math.PI / 180);
+  const px = (E.lon + 180) / 360 * 256 * n, py = (.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * n;
+  const tx0 = Math.floor(px / 256) - 1, ty0 = Math.floor(py / 256) - 1, tiles = [];
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+    const ty = ty0 + j, tx = ((tx0 + i) % n + n) % n; if (ty < 0 || ty >= n) continue;
+    const pos = `left:${i * 256}px;top:${j * 256}px`;
+    tiles.push(`<img style="${pos}" alt="" src="${ESRI}World_Imagery/MapServer/tile/${z}/${ty}/${tx}">`);
+    if (E.labels) tiles.push(`<img class="lbl" style="${pos}" alt="" src="${ESRI}Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${ty}/${tx}">`);
+  }
+  const mpp = 156543.03 * Math.cos(E.lat * Math.PI / 180) / n, bar = [10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5].find((m) => m / mpp >= 60) || 2e5;
+  st.innerHTML = `<div class="eyes-chip"><div class="eyes-tiles" style="left:calc(50% - ${(px - tx0 * 256).toFixed(0)}px);top:calc(50% - ${(py - ty0 * 256).toFixed(0)}px)">${tiles.join("")}</div>
+      <i class="eyes-x"></i><span class="eyes-scale" style="width:${(bar / mpp).toFixed(0)}px">${bar >= 1e3 ? bar / 1e3 + " km" : bar + " m"}</span>
+      <div class="eyes-zoom">${EYES_ZOOMS.map(([v, l]) => `<button data-z="${v}"${v === z ? ` class="active"` : ""}>${l}</button>`).join("")}<button data-lbl class="${E.labels ? "active" : ""}">Labels</button></div></div>
+    <p class="eyes-cap">Esri World Imagery · composite of recent years, not live · use Before / after for this week</p>`;
+  st.querySelector(".eyes-zoom").addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (!b) return; if (b.dataset.z) E.z = +b.dataset.z; else E.labels = !E.labels; eyesChip(); });
+}
+async function eyesPhotos() {
+  const E = eyes; if (!E) return;
+  const q = (lat, lon) => fetch(`https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${lat.toFixed(5)}|${lon.toFixed(5)}&ggsradius=10000&ggsnamespace=6&ggslimit=30&prop=imageinfo|coordinates&iiprop=url|mime|extmetadata&iiurlwidth=360&iiextmetadatafilter=Artist|LicenseShortName|DateTimeOriginal&format=json&origin=*`, { signal: E.ctl.signal }).then((r) => r.json()).then((j) => Object.values(j.query?.pages || {}));
+  try {
+    let list = eyesCache.get(E.key + ":ph");
+    if (!list) {
+      const spots = [[E.lat, E.lon]]; if (E.near && E.near.km > 8 && E.near.km < 120) spots.push([E.near.lat, E.near.lon]);
+      const seen = new Set(); list = [];
+      for (const pgs of await Promise.all(spots.map(([a, b]) => q(a, b).catch(() => [])))) for (const p of pgs) {
+        const ii = p.imageinfo?.[0], c = p.coordinates?.[0];
+        if (!ii || !c || seen.has(p.pageid) || !/^image\/(jpeg|png|webp)$/.test(ii.mime) || /\b(map|locator|diagram|logo|flag|coat of arms|chart|plan)\b/i.test(p.title)) continue;
+        seen.add(p.pageid);
+        const md = ii.extmetadata || {}, strip = (s) => (s || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+        list.push({ title: p.title.replace(/^File:/, "").replace(/\.[a-z]+$/i, "").replace(/[_]+/g, " "), thumb: ii.thumburl, big: ii.responsiveUrls?.["2"] || ii.thumburl, page: ii.descriptionurl,
+          author: strip(md.Artist?.value).slice(0, 60) || "Unknown", lic: strip(md.LicenseShortName?.value) || "see file", date: strip(md.DateTimeOriginal?.value).slice(0, 10),
+          km: arcDegrees(E.lon, E.lat, c.lon, c.lat) * 111.195 });
+      }
+      list.sort((a, b) => a.km - b.km); list = list.slice(0, 16); eyesCache.set(E.key + ":ph", list);
+    }
+    if (eyes !== E) return;
+    E.photos = list;
+  } catch (err) {
+    if (E.ctl.signal.aborted || eyes !== E) return;
+    E.photosErr = true;
+  }
+  eyesSync();
+  if (E.tab === "photos") eyesPhotosRender();
+}
+function eyesPhotosRender() {
+  const st = $("eyes-stage"), E = eyes; if (!st || !E) return;
+  const list = E.photos;
+  if (!list) { st.innerHTML = E.photosErr ? `<p class="muted">Wikimedia Commons is unavailable right now.</p>` : `<div class="eyes-swipe loading"><div class="eyes-spin"><i></i><span>Looking for ground photos…</span></div></div>`; return; }
+  if (!list.length) { st.innerHTML = `<p class="muted eyes-none">No geotagged public photos within 10 km${E.near ? ` of the ${E.near.km > 8 ? "epicentre or " + esc(E.near.name) : "epicentre"}` : ""}. That is typical offshore.</p>`; return; }
+  const nearCity = E.near && E.near.km > 8 && list.some((p) => p.km > 10) ? ` · around the ${esc(E.what || "epicentre")} &amp; ${esc(E.near.name)}` : "";
+  st.innerHTML = `<div class="eyes-grid">${list.map((p, i) => `<button class="eyes-ph" data-ph="${i}" title="${esc(p.title)}"><img loading="lazy" alt="" src="${esc(p.thumb)}"><span>${p.km < 1 ? "<1" : p.km.toFixed(0)} km</span></button>`).join("")}</div>
+    <p class="eyes-cap">Ground truth · ${list.length} geotagged public photo${list.length > 1 ? "s" : ""}${nearCity} · pre-event reference, nearest first · click to enlarge</p>`;
+  st.querySelector(".eyes-grid").addEventListener("click", (ev) => { const b = ev.target.closest("[data-ph]"); if (!b) return; const p = list[+b.dataset.ph];
+    eyesLb(`<figure class="eyes-lb-photo"><img alt="" src="${esc(p.big)}"><figcaption><b>${esc(p.title)}</b><span>${p.km < 1 ? "<1" : p.km.toFixed(1)} km from the ${esc(E.what || "epicentre")}${p.date ? " · taken " + esc(p.date) : ""} · pre-event reference photo</span><span>© ${esc(p.author)} · ${esc(p.lic)} · <a href="${esc(p.page)}" target="_blank" rel="noopener">Wikimedia Commons ↗</a></span></figcaption></figure>`); });
+}
+// ---------- v31 public cameras: agency webcams with live images + owner-published webcam pages
+let camIdxP = null, ashP = null;
+const loadCamIdx = () => camIdxP ||= fetch(DATA + "cams.json" + DV).then((r) => r.json()).catch(() => { camIdxP = null; return { caltrans: [], ndbc: [] }; });
+const loadAsh = () => ashP ||= fetch("https://volcview.wr.usgs.gov/ashcam-api/webcamApi/webcams").then((r) => r.json()).then((j) => j.webcams || []).catch(() => { ashP = null; return []; });
+const camBust = (u) => u + (u.includes("?") ? "&" : "?") + "t=" + Math.floor(Date.now() / 12e4);
+const camKm = (E, lat, lon) => arcDegrees(E.lon, E.lat, lon, lat) * 111.195;
+const fmtKm = (km) => km < 1 ? "<1" : km.toFixed(0);
+function eyesCams(full) {
+  const E = eyes; if (!E) return;
+  let cached = eyesCache.get(E.key + ":cam"); if (cached?.osmErr) cached = { ...cached, osm: false, osmErr: false };
+  E.camBase ||= cached ? Promise.resolve(cached) : camsBase(E);
+  if (full) E.camFull ||= E.camBase.then((r) => r.osm ? r : camsOsm(E, r));
+  (full ? E.camFull : E.camBase).then((r) => {
+    if (eyes !== E || !r) return;
+    if (E.cams?.osm && !r.osm) return;
+    E.cams = r; eyesCache.set(E.key + ":cam", r); eyesSync();
+    if (E.tab === "cams") eyesCamsRender();
+  });
+}
+async function camsBase(E) {
+  const R = E.camKm || 150, live = [], now = Date.now();
+  const W = Math.min(R * 3, 900), [idx, ash, links] = await Promise.all([loadCamIdx(), loadAsh(), camsWikidata(E, Math.min(W, 400)).catch(() => [])]);
+  for (const [lat, lon, d, slug, name, place] of idx.caltrans) {
+    const km = camKm(E, lat, lon); if (km > W) continue;
+    const base = `https://cwwp2.dot.ca.gov/data/d${d}/cctv/image/${slug}/`;
+    live.push({ src: "Caltrans", kind: "Traffic cam" + (place ? " · " + place : ""), name, km, img: `${base}${slug}.jpg`, frames: [1, 2, 3, 4].map((i) => `${base}previous/${slug}-${i}.jpg`), page: `https://cwwp2.dot.ca.gov/vm/loc/d${d}/${slug}.htm` });
+  }
+  for (const [lat, lon, id, name] of idx.ndbc) {
+    const km = camKm(E, lat, lon); if (km > W) continue;
+    live.push({ src: "NOAA NDBC", kind: "Buoy cam · station " + id, name, km, wide: true, latest: true, img: `https://www.ndbc.noaa.gov/buoycam.php?station=${encodeURIComponent(id)}`, page: `https://www.ndbc.noaa.gov/station_page.php?station=${encodeURIComponent(id)}` });
+  }
+  for (const c of ash) {
+    if (c.hasImages !== "Y" || (!c.latitude && !c.longitude) || !c.currentMediumImageUrl) continue;
+    const age = now - (c.lastImageTimestamp || 0) * 1e3, km = camKm(E, c.latitude, c.longitude);
+    if (age > 30 * DAY_MS || km > W) continue;
+    live.push({ src: "USGS AshCam", kind: c.vName ? "Volcano cam · " + c.vName : c.faaInd === "Y" ? "FAA weather cam" : "Volcano observatory cam", name: c.webcamName, km, age, img: c.currentMediumImageUrl, big: c.currentImageUrl, clear: c.clearImageUrl, page: /^https?:/.test(c.externalUrl || "") ? c.externalUrl : null });
+  }
+  live.sort((a, b) => a.km - b.km);
+  const inR = live.filter((c) => c.km <= R), pick = inR.length >= 4 ? inR : live.slice(0, Math.max(inR.length, 6));
+  return { live: pick.slice(0, 36), more: Math.max(0, inR.length - 36), wider: pick.length > inR.length, links, osm: false, R };
+}
+async function camsWikidata(E, R) {
+  const q = `SELECT ?item ?itemLabel ?cam ?dist WHERE { SERVICE wikibase:around { ?item wdt:P625 ?c. bd:serviceParam wikibase:center "Point(${E.lon.toFixed(4)} ${E.lat.toFixed(4)})"^^geo:wktLiteral; wikibase:radius "${R.toFixed(0)}"; wikibase:distance ?dist. } ?item wdt:P4238 ?cam. SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } } ORDER BY ?dist LIMIT 30`;
+  const j = await fetch("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(q), { signal: E.ctl.signal }).then((r) => r.json());
+  return camLinks(j.results.bindings.map((b) => ({ src: "Wikidata", name: b.itemLabel?.value, url: b.cam.value, km: +b.dist.value })));
+}
+async function camsOsm(E, r) {
+  const m = Math.round(Math.min(r.R, 40) * 1e3), at = `(around:${m},${E.lat.toFixed(4)},${E.lon.toFixed(4)})`;
+  const q = `[out:json][timeout:15];(nw${at}["contact:webcam"];nw${at}["webcam"~"^http"];);out center tags 40;`;
+  try {
+    const sig = AbortSignal.any([E.ctl.signal, AbortSignal.timeout(2e4)]);
+    const j = await Promise.any(["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"].map((u) =>
+      fetch(u + "?data=" + encodeURIComponent(q), { signal: sig }).then((x) => { if (!x.ok) throw new Error("overpass " + x.status); return x.json(); })));
+    const hasCt = r.live.some((c) => c.src === "Caltrans");
+    const osm = j.elements.map((e) => { const t = e.tags || {}, la = e.lat ?? e.center?.lat, lo = e.lon ?? e.center?.lon;
+      return { src: "OpenStreetMap", name: t.name || t["name:en"] || t.description || (t.tourism ? t.tourism.replace(/_/g, " ") + " webcam" : "Webcam"), url: t["contact:webcam"] || t.webcam, km: la == null ? r.R : camKm(E, la, lo) }; })
+      .filter((l) => !(hasCt && /cwwp2\.dot\.ca\.gov/.test(l.url)));
+    return { ...r, links: camLinks([...r.links, ...osm]), osm: true };
+  } catch (err) {
+    return E.ctl.signal.aborted ? null : { ...r, osm: true, osmErr: true };
+  }
+}
+function camLinks(list) {
+  const seen = new Set();
+  return list.filter((l) => { if (!l.url || !/^https?:\/\//i.test(l.url)) return false; const k = l.url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "").toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => a.km - b.km).slice(0, 30);
+}
+function eyesCamsRender() {
+  const st = $("eyes-stage"), E = eyes; if (!st || !E) return;
+  clearTimeout(E.camT);
+  const r = E.cams;
+  if (!r) { st.innerHTML = `<div class="eyes-swipe loading"><div class="eyes-spin"><i></i><span>Finding public cameras near the ${esc(E.what || "epicentre")}…</span></div></div>`; return; }
+  const badge = (c) => c.latest ? "Latest" : c.age > 6 * 36e5 ? "Last image " + ageText(c.age) + " ago" : "● Live";
+  st.innerHTML = `<h5 class="cam-h">Live public cameras · ${r.wider && r.live.length ? `${r.live.length} nearest, up to ${fmtKm(r.live.at(-1).km)} km away` : `${r.live.length}${r.more ? ` nearest of ${r.live.length + r.more}` : ""} within ${r.R} km`}<span class="cam-off"></span></h5>
+    ${r.live.length ? `<div class="cam-grid">${r.live.map((c, i) => `<button class="cam-card${c.wide ? " wide" : ""}" data-cam="${i}" title="${esc(c.name)}"><span class="cam-img"><img loading="lazy" alt=""${c.src === "Caltrans" ? ` crossorigin="anonymous"` : ""} src="${esc(camBust(c.img))}"><i class="cam-live${c.age > 6 * 36e5 ? " old" : ""}">${badge(c)}</i><i class="cam-km">${fmtKm(c.km)} km</i></span><b>${esc(c.name)}</b><small>${esc(c.src)} · ${esc(c.kind)}</small></button>`).join("")}</div>`
+      : `<p class="muted cam-none">No agency live cameras within ${r.R} km. Live feeds cover volcano &amp; FAA networks (USGS AshCam: Alaska, Cascades, Hawaii, N. Pacific), California highways (Caltrans) and NOAA buoys.</p>`}
+    <h5 class="cam-h">Webcam pages · ${r.links.length}${r.osm ? r.osmErr ? ` · OpenStreetMap servers busy <button class="cam-retry">Retry</button>` : "" : " · searching OpenStreetMap…"}</h5>
+    ${r.links.length ? `<ul class="cam-links">${r.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.name || "Webcam")} ↗</a><span>${fmtKm(l.km)} km · ${esc(l.src)}</span></li>`).join("")}</ul>` : r.osm ? `<p class="muted">No published webcam pages found nearby.</p>` : ""}
+    <p class="eyes-cap">Public agency cameras and owner-published webcam pages only · live images refresh every 2 min while this tab is open · click a camera to enlarge</p>`;
+  const dead = (img) => { const card = img.closest(".cam-card"); if (!card || card.classList.contains("dead")) return; card.classList.add("dead");
+    const n = st.querySelectorAll(".cam-card.dead").length, o = st.querySelector(".cam-off"); if (o) o.textContent = ` · ${n} offline hidden`; };
+  st.querySelectorAll(".cam-card img").forEach((img) => {
+    img.addEventListener("error", () => dead(img));
+    if (img.crossOrigin) img.addEventListener("load", () => camBlank(img) && dead(img));
+  });
+  st.querySelector(".cam-retry")?.addEventListener("click", () => { E.camFull = null; E.camBase = Promise.resolve({ ...r, osm: false, osmErr: false }); E.cams = { ...r, osm: false, osmErr: false }; eyesCamsRender(); eyesCams(true); });
+  st.querySelector(".cam-grid")?.addEventListener("click", (ev) => { const b = ev.target.closest("[data-cam]"); if (b) eyesCamLb(r.live[+b.dataset.cam]); });
+  const tick = () => { if (eyes !== E || E.tab !== "cams" || !$("eyes-stage")) return;
+    $("eyes-stage").querySelectorAll(".cam-card:not(.dead)").forEach((b) => { b.querySelector("img").src = camBust(r.live[+b.dataset.cam].img); });
+    E.camT = setTimeout(tick, 12e4); };
+  E.camT = setTimeout(tick, 12e4);
+}
+// Caltrans serves a white "Temporarily Unavailable" card (HTTP 200) for offline cameras.
+function camBlank(img) {
+  try {
+    const cv = document.createElement("canvas"); cv.width = 40; cv.height = 24;
+    const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight * .8, 0, 0, 40, 24);
+    const d = g.getImageData(0, 0, 40, 24).data; let w = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) w++;
+    return w / 960 > .55;
+  } catch { return false; }
+}
+function eyesCamLb(c) {
+  const E = eyes; if (!c || !E) return;
+  const shots = [["Now", camBust(c.big || c.img)], ...(c.frames || []).map((u, i) => [`−${(i + 1) * 15}m`, camBust(u)]), ...(c.clear ? [["Clear-day reference", c.clear]] : [])];
+  eyesLb(`<figure class="eyes-lb-photo cam-lb${c.wide ? " wide" : ""}"><img alt="" src="${esc(shots[0][1])}">
+    ${shots.length > 1 ? `<div class="cam-frames" title="${c.frames ? "Previous Caltrans frames (approximate times)" : "Compare with a clear-weather reference frame"}">${shots.map(([l], i) => `<button data-fr="${i}"${i ? "" : ` class="active"`}>${esc(l)}</button>`).join("")}</div>` : ""}
+    <figcaption><b>${esc(c.name)}</b><span>${esc(c.kind)} · ${c.km < 1 ? "<1" : c.km.toFixed(1)} km from the ${esc(E.what || "epicentre")}${c.age ? " · last image " + ageText(c.age) + " ago" : ""}</span><span>${esc(c.src)}${c.page ? ` · <a href="${esc(c.page)}" target="_blank" rel="noopener noreferrer">Source page ↗</a>` : ""}</span></figcaption></figure>`);
+  const lb = $("eyes-lb");
+  lb.querySelector(".cam-frames")?.addEventListener("click", (ev) => { const b = ev.target.closest("[data-fr]"); if (!b) return;
+    lb.querySelector(".cam-lb img").src = shots[+b.dataset.fr][1]; lb.querySelectorAll("[data-fr]").forEach((x) => x.classList.toggle("active", x === b)); });
+}
+function eyesLb(html) {
+  cancelAutoClose();
+  let lb = $("eyes-lb");
+  if (!lb) { lb = document.createElement("div"); lb.id = "eyes-lb"; lb.className = "eyes-lb"; document.body.appendChild(lb);
+    lb.addEventListener("click", (e) => { if (e.target === lb || e.target.closest(".eyes-lb-close")) eyesLbClose(); }); }
+  lb.innerHTML = `<button class="eyes-lb-close" aria-label="Close">×</button>${html}`; lb.hidden = false;
+}
+function eyesLbClose() { const lb = $("eyes-lb"); if (lb) { lb.hidden = true; lb.innerHTML = ""; } }
+addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if ($("eyes-lb") && !$("eyes-lb").hidden) eyesLbClose(); else if ($("eyes-pop") && !$("eyes-pop").hidden) eyesClosePop(); else return; e.stopImmediatePropagation(); }, true);
 
 // ---------- exposure lens: USGS ShakeMap + PAGER, with an instant model estimate as fallback ----------
 // Rough intensity prediction (Atkinson & Wald 2007, California form) for events without a ShakeMap yet.
@@ -2169,6 +2624,7 @@ function selectHazard(h, { fly = true } = {}) {
       <div id="hz-pop"><b>…</b><span>People exposed</span></div>
     </div>
     <div class="flag gdacs" style="--hc:${col}"><b>${esc(h.alert)} alert: ${esc(HZ_MEAN[h.alert])}</b><span>Automated rating by the UN/EC Global Disaster Alert and Coordination System (GDACS) from hazard strength, exposed population and vulnerability.</span></div>
+    <div id="eyes" class="eyes"></div>
     ${h.t === "TC" ? `<h4>Track &amp; wind field</h4><p class="tect" id="hz-track">Loading track, uncertainty cone and wind buffers…</p>` : ""}
     <h4>Nearest cities</h4>
     <ul class="near">${near.map((c) => `<li><b>${c.km < 10 ? "<10" : c.km.toFixed(0)} km ${c.dir}</b> of ${esc(c.name)}, ${esc(c.country)}<span>pop. ${fmtPop(c.pop)}</span></li>`).join("")}</ul>
@@ -2181,6 +2637,7 @@ function selectHazard(h, { fly = true } = {}) {
   $("auto-keep").addEventListener("click", cancelAutoClose);
   $("detail").querySelector("[data-q]")?.addEventListener("click", (ev) => select(events.find((e) => e.id === ev.currentTarget.dataset.q)));
   if (fly) armAutoClose();
+  eyesFor({ key: "hz:" + h.key, title: h.name, lon: h.lon, lat: h.lat, t0: h.from, t1: h.current ? Date.now() : h.to, half: { TC: 5, DR: 4, FL: 1.5, VO: .8, WF: 1.2, EQ: 1.5 }[h.t] || 1.5, camKm: { TC: 400, DR: 250, VO: 60 }[h.t] || 120, z: { TC: 6, VO: 12 }[h.t] || 9, near: near[0], latest: h.t === "TC", what: (HZ[h.t]?.name || "hazard").toLowerCase() });
   loadImpact(h).then((v) => {
     const el = hzSel?.key === h.key && $("hz-pop"); if (!el) return;
     if (h.t === "TC") el.innerHTML = v.hu ? `<b>${fmtPop(v.hu)}</b><span>In hurricane-force winds${v.ts ? ` · ${fmtPop(v.ts)} in storm winds` : ""}</span>` : `<b>${v.ts ? fmtPop(v.ts) : "—"}</b><span>In tropical-storm winds</span>`;
@@ -2677,7 +3134,7 @@ function autoTick() {
   if (el) { el.hidden = false; el.querySelector("b").textContent = Math.ceil(left / 1000) + "s"; el.style.setProperty("--p", (left / AUTO_CLOSE_MS).toFixed(3)); }
 }
 for (const ev of ["pointerdown", "wheel"]) $("detail").addEventListener(ev, (e) => { if (!e.target.closest("#auto-keep, #detail-close")) bumpAutoClose(); }, { passive: true });
-function resetView() { cancelAutoClose(); clearWave(); selected = null; shake = null; aft = null; hzSel = null; llSel = null; tsu = null; tsuPlay = null; tsuCity = null; setEventUrl(null); $("detail").hidden = true; applyFilters(); flyTo(-25, 15, ZOOM_HOME); }
+function resetView() { cancelAutoClose(); clearTimeout(eyes?.camT); eyes?.ctl.abort(); eyes = null; eyesLbClose(); eyesPopHide(); clearWave(); selected = null; shake = null; aft = null; hzSel = null; llSel = null; tsu = null; tsuPlay = null; tsuCity = null; setEventUrl(null); $("detail").hidden = true; applyFilters(); flyTo(-25, 15, ZOOM_HOME); }
 // shareable deep link: ?event=<USGS event id> opens that quake, even one outside the live feed
 let deepEvent = null;
 function setEventUrl(id, sim = null) {
@@ -2758,6 +3215,7 @@ window.addEventListener("keydown", (e) => { if (e.key === "Escape") resetView();
 mapCtx = canvas.getContext("2d"); qctx = qcanvas.getContext("2d"); sctx = shakeCanvas.getContext("2d");
 if (innerWidth < 900) { $("layer-panel").classList.add("collapsed"); $("layer-toggle").setAttribute("aria-expanded", "false"); }
 resize();
+setHud(hudMode);
 const staticReady = loadStatic().catch((err) => console.error("Static geodata:", err));
 fullSync(); startPush(); hzLegend(); llLegend(); loadHazards(); loadTsuAlerts(); openDeepLink(staticReady);
 setInterval(tick, 1000); setInterval(() => { if (!document.hidden) loadTsuAlerts(); }, 600e3); setInterval(updateFreshness, 5000);
