@@ -16,6 +16,12 @@ window.LAB = {
   },
 
   heroWords: ["HowardAI \u2013\nI Want That"],
+  holiday: {
+    greeting: "Merry Christmas from Howard AI",
+    title: "TokenMax Is Coming to Town",
+    poster: "home-assets/tokenmax.webp",
+    link: "https://youtu.be/ppWVYj987ME"
+  },
 
   practice: [
     { n: "01", title: "Find the grievance", body: "Start where people are already annoyed: the report that eats Friday, the ticket nobody answers, the deck rebuilt every quarter." },

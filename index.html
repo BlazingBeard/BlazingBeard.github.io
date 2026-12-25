@@ -58,6 +58,12 @@ img{display:block;max-width:100%}
 .hero h1{font-family:var(--display);font-weight:700;font-size:clamp(40px,6.4vw,104px);line-height:.92;letter-spacing:-.035em}
 .hero h1 em{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.02em;color:var(--signal)}
 .hero-side p{font-size:clamp(17px,1.4vw,21px);max-width:460px;margin-bottom:22px}
+.holiday{display:flex;align-items:center;gap:16px;padding:12px;margin-bottom:20px;background:var(--ink);color:var(--paper);border-radius:16px;max-width:560px}
+.holiday img{width:31%;aspect-ratio:16/10;object-fit:cover;border-radius:8px}
+.holiday strong{display:block;font:700 clamp(18px,1.6vw,26px)/1.1 var(--display);margin-bottom:6px}
+.holiday .mono{display:block;color:var(--signal);margin-top:6px;font-size:11px}
+.holiday:hover .mono,.holiday:focus-visible .mono{text-decoration:underline}
+.holiday:empty{display:none}
 .btns{display:flex;flex-wrap:wrap;gap:10px}
 .btn{display:inline-flex;align-items:center;gap:10px;padding:14px 20px;border-radius:999px;border:1.5px solid var(--ink);font-family:var(--mono);font-size:13px;letter-spacing:.06em;text-transform:uppercase;transition:background .2s,color .2s,transform .2s}
 .btn:hover{transform:translateY(-2px)}
@@ -198,6 +204,7 @@ footer .brand{color:var(--ink);font-size:18px}
     <div class="hero-foot">
       <h1 data-reveal>AI enablement isn't a rollout. <em>It's a practice.</em></h1>
       <div class="hero-side" data-reveal>
+        <div id="holiday"></div>
         <p>I'm <b>Howard Hoy</b>. HowardAI is where I test what happens when one person works alongside AI every day.</p>
         <div class="btns">
           <a class="btn fill" href="#music">Watch the videos <span class="arr">↓</span></a>
@@ -259,7 +266,7 @@ footer .brand{color:var(--ink);font-size:18px}
   <span class="mono">Made with AI, checked by a human</span>
 </footer>
 
-<script src="content.js"></script>
+<script src="content.js?v=tokenmax"></script>
 <script>
 (() => {
 const L = window.LAB;
@@ -269,6 +276,13 @@ const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ---------- static bits ---------- */
 $("#ctaLinkedin").href = L.links.linkedin;
+if (L.holiday) {
+  const {greeting, title, poster, link} = L.holiday;
+  $("#holiday").innerHTML = `<a class="holiday" href="${esc(link)}" target="_blank" rel="noopener">
+    <img src="${esc(poster)}" alt="" width="400" style="height:auto">
+    <span><strong>${esc(greeting)}</strong>${esc(title)}<span class="mono">Watch on YouTube ↗</span></span>
+  </a>`;
+}
 const phrase = ["AI Enabled Human", "HowardAI", "Unlock Yourself", "Can We?", "Should We?", "Yes We Should"];
 const seq = phrase.map(p => `<span>${esc(p)}<i>✶</i></span>`).join("");
 $("#marq").innerHTML = seq + seq;
